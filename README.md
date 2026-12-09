@@ -130,7 +130,9 @@ ETags are always quoted (`"abc123"`), whichever method returned them, so you can
 
 ### How keys are sent
 
-Keys are sent as written: `/a.txt` and `a.txt` are two different objects. A key with a `.` or `..` path segment, such as `dir/../evil.txt`, throws instead: every URL parser removes such segments, so the request would write to another key. Dots inside a name, such as `archive.tar.gz`, are kept.
+Keys are sent as written, the way the AWS SDKs send them: on AWS, `/a.txt` and `a.txt` are two different objects, and so are `a//b.txt` and `a/b.txt`. Not every S3-compatible store keeps them apart. SeaweedFS, RustFS and Garage store `/a.txt` as `a.txt`, and some stores merge `//` into `/` or refuse it. A store that drops empty path segments before it checks the signature answers `403 SignatureDoesNotMatch` instead. When your keys come from file paths or URLs, which often start with `/`, check what your store does and remove the extra slashes before you call the client. On Bun, a virtual-hosted request for a key that starts with `/` fails with a signature mismatch, because Bun's `fetch` sends a path starting with `//` as `/` ([oven-sh/bun#45330](https://github.com/oven-sh/bun/issues/45330)).
+
+A key with a `.` or `..` path segment, such as `dir/../evil.txt`, throws: every URL parser removes such segments, so the request would write to another key. Dots inside a name, such as `archive.tar.gz`, are kept.
 
 ## Delete objects
 
@@ -236,7 +238,7 @@ The groups are:
 - `common`: the default set, also exported by `uns3/mime`
 - `web`: pages, styles, scripts, JSON, feeds and the web manifest
 - `image`, `audio`, `video` and `font`: media, video including streaming playlists and segments
-- `document`: office documents, PDFs, e-books and plain text
+- `document`: office documents, PDFs, PostScript, e-books and plain text
 - `data`: Parquet, Arrow, CSV, JSON, YAML, TOML and GeoJSON
 - `archive`: zip, tar, gzip, 7z, RAR, xz and zstd
 - `model`: 3D models and scenes
