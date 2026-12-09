@@ -151,8 +151,9 @@ export interface ChecksumConfig {
   /** Algorithm of the checksum sent with each `put` and `uploadPart` body. `"none"` sends none. */
   algorithm: "none" | "sha256" | "crc32c";
   /**
-   * Refuse a body that cannot be hashed, a `ReadableStream` or a Blob over
-   * 16 MiB, instead of sending it without a checksum. `initiateMultipart`
+   * Refuse a body that cannot be hashed, instead of sending it without a
+   * checksum: one over 16 MiB, a `ReadableStream`, `FormData` or
+   * `URLSearchParams`. `initiateMultipart`
    * then also declares the algorithm, since every part carries it. A checksum
    * header you set yourself is always sent as it is.
    *

@@ -27,7 +27,7 @@ import { S3Client } from "https://esm.sh/uns3";
 
 ## Create a client
 
-A client needs the store's endpoint and your credentials. Set `region` for AWS. S3-compatible stores accept the default, `"auto"`.
+A client needs the store's endpoint and your credentials. Set `region` to the one your store documents. Some stores, such as Cloudflare R2, accept the default, `"auto"`, while others, such as Garage, refuse any region but their own.
 
 ```typescript
 import { S3Client } from "uns3";
@@ -47,7 +47,7 @@ Every request takes a `bucket`, and falls back to `defaultBucket` when it has no
 
 - `credentials` can also be a function, sync or async, that the client calls before every request. Leave it out to send requests unsigned.
 - `bucketStyle`: `"virtual"` (the default) puts the bucket in the host name, `"path"` in the path. Virtual style falls back to path style where a subdomain cannot work: bucket names that are not DNS-compatible, dotted names over HTTPS, and IP or `localhost` endpoints.
-- `checksum`: `{ algorithm: "sha256" | "crc32c" }` adds an integrity checksum to every `put` and `uploadPart` body that can be hashed. Add `requireOnPut: true` to refuse a body that cannot be, a stream or a Blob over 16 MiB, instead of sending it without one.
+- `checksum`: `{ algorithm: "sha256" | "crc32c" }` adds an integrity checksum to every `put` and `uploadPart` body of 16 MiB or less, and the store refuses a body that doesn't match it. A larger body, a stream, `FormData` or `URLSearchParams` is sent without one. Add `requireOnPut: true` to throw on those bodies instead.
 - `clockSkewMs`: milliseconds added to the local clock when signing. The client also corrects its clock once the store's is five minutes or more away.
 - `retry` and `timeoutMs`: see [Retries and timeouts](#retries-and-timeouts).
 - `contentTypeResolver`: how the content type of an upload is inferred from its key, see [Infer content types](#infer-content-types).
@@ -77,7 +77,7 @@ const response = await client.head({ key: "hello.txt" });
 const size = Number(response.headers.get("content-length"));
 ```
 
-Both methods take conditions: `ifMatch`, `ifNoneMatch`, `ifModifiedSince` and `ifUnmodifiedSince`. When the object has not changed, the store answers `304 Not Modified`, which counts as success. A server can pass a browser's cache validators through this way:
+Both methods take conditions: `ifMatch`, `ifNoneMatch`, `ifModifiedSince` and `ifUnmodifiedSince`. When the object has not changed, the store answers `304 Not Modified`, which counts as success. A failed `ifMatch` or `ifUnmodifiedSince` throws an `S3Error` with `status` `412`. A server can pass a browser's cache validators through this way:
 
 ```typescript
 const response = await client.get({ key: "logo.svg", ifNoneMatch: etag });
@@ -99,7 +99,7 @@ const blob = new Blob(["<h1>Hello</h1>"], { type: "text/html" });
 await client.put({ key: "index.html", body: blob });
 ```
 
-The content type is `contentType`, else a `content-type` header, else the body's own type (a Blob's, or JSON for a plain object), else the one inferred from the key's extension. `contentType: false` sends none.
+The content type is `contentType`, else a `content-type` header, else the body's own type (a Blob's, or JSON for a plain object), else the one inferred from the key's extension. When none applies, the store gets what `fetch` sets: `text/plain;charset=UTF-8` for a string, and nothing for bytes or a Blob without a type. `contentType: false` sends none.
 
 ### Stream an upload
 
@@ -126,11 +126,11 @@ try {
 }
 ```
 
-ETags are always quoted (`"abc123"`), whichever method returned them, so you can pass a listed or uploaded one to `ifMatch` as it is. Not every S3-compatible store supports conditional writes.
+ETags from `list()`, `uploadPart()` and `completeMultipart()` are always quoted (`"abc123"`), so you can pass one to `ifMatch` as it is. `get()`, `head()` and `put()` return the store's `Response`, with its `etag` header as the store sent it. Not every S3-compatible store supports conditional writes.
 
 ### How keys are sent
 
-Keys are sent as written, the way the AWS SDKs send them: on AWS, `/a.txt` and `a.txt` are two different objects, and so are `a//b.txt` and `a/b.txt`. Not every S3-compatible store keeps them apart. SeaweedFS, RustFS and Garage store `/a.txt` as `a.txt`, and some stores merge `//` into `/` or refuse it. A store that drops empty path segments before it checks the signature answers `403 SignatureDoesNotMatch` instead. When your keys come from file paths or URLs, which often start with `/`, check what your store does and remove the extra slashes before you call the client. On Bun, a virtual-hosted request for a key that starts with `/` fails with a signature mismatch, because Bun's `fetch` sends a path starting with `//` as `/` ([oven-sh/bun#45330](https://github.com/oven-sh/bun/issues/45330)).
+Keys are sent as written, the way the AWS SDKs send them: on AWS, `/a.txt` and `a.txt` are two different objects, and so are `a//b.txt` and `a/b.txt`. Not every S3-compatible store keeps them apart. SeaweedFS, RustFS and Garage store `/a.txt` as `a.txt`, and some stores merge `//` into `/` or refuse it. A store that drops empty path segments before it checks the signature answers `403 SignatureDoesNotMatch` instead. When your keys come from file paths or URLs, which often start with `/`, check what your store does and remove the extra slashes before you call the client. Some stores rewrite other characters too: see [Provider notes](#provider-notes). On Bun, a virtual-hosted request for a key that starts with `/` fails with a signature mismatch, because Bun's `fetch` sends a path starting with `//` as `/` ([oven-sh/bun#45330](https://github.com/oven-sh/bun/issues/45330)).
 
 A key with a `.` or `..` path segment, such as `dir/../evil.txt`, throws: every URL parser removes such segments, so the request would write to another key. Dots inside a name, such as `archive.tar.gz`, are kept.
 
@@ -204,7 +204,7 @@ for (let partNumber = 1; partNumber <= count; partNumber++) {
 }
 ```
 
-`uploadPart()` resolves with the part's `etag`, and its `checksum` when one is configured. Keep them with the part number: `completeMultipart()` takes that list and assembles the object:
+`uploadPart()` resolves with the part's `etag`, and its `checksum` when one is configured and the store returns it. Keep them with the part number: `completeMultipart()` takes that list and assembles the object:
 
 ```typescript
 const { etag } = await client.completeMultipart({ key, uploadId, parts });
@@ -218,16 +218,16 @@ await client.abortMultipart({ key, uploadId });
 
 ## Infer content types
 
-A client infers content types from 31 common extensions by default: web pages and their assets, the image, audio and video formats browsers play, PDFs, and zip and gzip archives. For other formats, build a resolver from the groups your bucket holds. The bundle then holds only those tables:
+A client infers content types from 31 common extensions by default: web pages and their assets, the image, audio and video formats browsers play, PDFs, and zip and gzip archives. For other formats, build a resolver from the groups your bucket holds. Your resolver replaces the default, so pass `common` first to keep its extensions:
 
 ```typescript
-import { createContentTypeResolver } from "uns3/mime";
+import { common, createContentTypeResolver } from "uns3/mime";
 import { image } from "uns3/mime/image";
 import { data } from "uns3/mime/data";
 
 const client = new S3Client({
   endpoint,
-  contentTypeResolver: createContentTypeResolver(image, data, {
+  contentTypeResolver: createContentTypeResolver(common, image, data, {
     heic: "image/heic",
   }),
 });
@@ -262,7 +262,7 @@ try {
 }
 ```
 
-An `S3Error` has the answer's `status` and the S3 `code`, such as `"NoSuchKey"` or `"AccessDenied"`. An answer without an error document, such as every `head()`, gets the code its status stands for, such as `"NotFound"`. It also has `requestId` and `extendedRequestId` for AWS support, `retriable`, `retryAfter`, and `bucketRegion` when a request went to the wrong region. A request that never got an answer throws a plain `Error` that names the request, with the last failure as its `cause`.
+An `S3Error` has the answer's `status` and the S3 `code`, such as `"NoSuchKey"` or `"AccessDenied"`. An answer without an error document, such as every `head()`, gets the code a common status stands for, such as `"NotFound"` for `404`, and no `code` for other statuses, such as `401` or `429`. It also has `requestId` and `extendedRequestId` for AWS support, `retriable`, `retryAfter`, and `bucketRegion` when a request went to the wrong region. A request that never got an answer throws a plain `Error` that names the request, with the last failure as its `cause`.
 
 Each method has default statuses that count as success, and any other throws. `get()` and `head()` accept `200`, `206` and `304`, `del()` accepts `200` and `204`, `abortMultipart()` accepts `200`, `202` and `204`, and every other method accepts `200`. Pass `expectedStatus` to replace the default, for example for a store that answers `201` to a write:
 
@@ -272,7 +272,7 @@ await client.put({ key: "a.txt", body: "hi", expectedStatus: [200, 201] });
 
 ## Retries and timeouts
 
-A failed request is sent again when the failure is transient: a `429`, a `5xx` other than `501` and `505`, a throttling or timeout error code, or a failure in transit. Any request is retried as long as its body can be sent again, which every body but a `ReadableStream` can. The delay doubles on each attempt, with jitter, and the client waits as long as a `Retry-After` from the store asks:
+A failed request is sent again when the failure is transient: a `429`, a `5xx` other than `501` and `505`, a throttling or timeout error code, or a failure in transit. Any request is retried as long as its body can be sent again, which every body but a `ReadableStream` can. The delay doubles on each attempt, with jitter, and the client waits as long as a `Retry-After` from the store asks, up to `maxDelayMs`:
 
 ```typescript
 const client = new S3Client({
@@ -293,11 +293,11 @@ Every attempt of `head()`, `del()`, `list()` and the multipart calls but `upload
 await client.get({ key: "big.bin", timeoutMs: 5_000 });
 ```
 
-Aborting a request's `signal` stops it, retries included, and the request rejects with the signal's reason. Redirects are never followed: a bucket in another region throws an `S3Error` whose `bucketRegion` names it.
+Aborting a request's `signal` stops it, retries included, and the request rejects with the signal's reason. Redirects are never followed: a bucket in another region throws an `S3Error` whose `bucketRegion` names it. A browser hides the redirect from the client, so there the error has `status` `0` and no `bucketRegion`.
 
 ## Isolate signing key caches
 
-Signing a request takes five HMAC (hash-based message authentication code) operations to derive a key, then one to sign. The derived key only changes with its credentials, its day and its region, so the client keeps it in a `SigningKeyCache` and reuses it. Every client shares `sharedSigningKeyCache` by default. Give a client a cache of its own to isolate a tenant, a department or a single request:
+Signing a request takes four HMAC (hash-based message authentication code) operations to derive a key, then one to sign. The derived key only changes with its credentials, its day and its region, so the client keeps it in a `SigningKeyCache` and reuses it. Every client shares `sharedSigningKeyCache` by default. Give a client a cache of its own to isolate a tenant, a department or a single request:
 
 ```typescript
 import { SigningKeyCache } from "uns3/signer";
@@ -336,6 +336,27 @@ const response = await fetch(url, { headers });
 ```
 
 Send the `url` that `signRequest()` returns, not your own: its query is encoded the way it was signed. `presignUrl()` presigns a URL the same way `getSignedUrl()` does.
+
+## Provider notes
+
+What follows is where a store behaves differently from AWS S3, measured through uns3. A store missing from this list hasn't been measured in this detail.
+
+### Bunny Storage
+
+Bunny Storage rewrites some object keys, so two different keys can name the same object, and writing one overwrites the other. No client can avoid this, since the store itself loses the difference. Remove these characters from your keys before you call the client:
+
+| Key you send | What happens |
+| --- | --- |
+| `/photos/cat.jpg` or `photos//cat.jpg` | The request fails with `403 SignatureDoesNotMatch`, because Bunny checks the signature against the path with `//` merged into `/`. Bunny can only store such a key as `photos/cat.jpg`. |
+| `photos/cat<1>.jpg` or `photos/cat"1".jpg` | The key is stored as `photos/cat1.jpg`: `<`, `>` and `"` are removed. |
+| `photos/cat?size=2.jpg` | The key is stored as `photos/cat`: everything from the `?` on is cut off. |
+
+Bunny also differs from AWS S3 in ways you can work around:
+
+- **Folders are objects**: Bunny creates an empty `folder/` object for each folder in a key. Flat listings include these objects and count them toward `maxKeys`, and they stay after you delete the files inside. Skip keys ending in `/` when you read a listing, and delete them, deepest first, to remove a folder.
+- **Checksums**: Bunny doesn't verify the signed payload hash. With `checksum: { algorithm: "sha256" }`, it refuses a `put` whose body doesn't match its checksum. On `uploadPart()` it ignores the checksum and returns none, so the part's `checksum` is `undefined`. Send a `Content-MD5` header through `headers` to have a part verified, or compare the part's `etag`, which is the MD5 of the part.
+- **Metadata names**: a metadata header with `_` in its name, such as `x-amz-meta-file_name`, fails with `403 SignatureDoesNotMatch`. Use `-` instead.
+- **Streamed uploads**: Bunny accepts a streamed `put` without `contentLength`.
 
 ## Development
 
