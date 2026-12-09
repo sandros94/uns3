@@ -10,7 +10,7 @@ import archive from "./archive.ts";
 import model from "./model.ts";
 
 /**
- * Every group, plus the IANA-registered types no group covers: 467
+ * Every group, plus the IANA-registered types no group covers: 469
  * extensions, about 12 KB minified. Use it for demos and tests, or where
  * bundle size does not matter.
  *
@@ -96,7 +96,6 @@ export const all: MimeTable = Object.freeze({
   "eml": "message/rfc822",
   "emma": "application/emma+xml",
   "emotionml": "application/emotionml+xml",
-  "eps": "application/postscript",
   "exe": "application/octet-stream",
   "exi": "application/exi",
   "exp": "application/express",

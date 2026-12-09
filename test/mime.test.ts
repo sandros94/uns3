@@ -110,6 +110,16 @@ describe("groups", () => {
     expect(resolve("zones.geojson")).toBe("application/geo+json");
   });
 
+  it("name slideshows and print files as documents", () => {
+    const resolve = createContentTypeResolver(document);
+
+    expect(resolve("deck.pps")).toBe("application/vnd.ms-powerpoint");
+    expect(resolve("deck.ppsx")).toBe(
+      "application/vnd.openxmlformats-officedocument.presentationml.slideshow",
+    );
+    expect(resolve("logo.eps")).toBe("application/postscript");
+  });
+
   it("are all part of all", () => {
     for (const table of [common, ...Object.values(groups)]) {
       expect(all).toMatchObject(table);
