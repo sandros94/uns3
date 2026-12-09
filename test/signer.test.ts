@@ -247,12 +247,12 @@ describe("signing key caches", () => {
 
   it("keeps a key per secret, so a shared access key id never thrashes", async () => {
     const cache = new SigningKeyCache();
-    await sign(cache, "minioadmin", "secret-one");
-    await sign(cache, "minioadmin", "secret-two");
+    await sign(cache, "AKIDSHARED", "secret-one");
+    await sign(cache, "AKIDSHARED", "secret-two");
     const importKey = vi.spyOn(crypto.subtle, "importKey");
 
-    const one = await sign(cache, "minioadmin", "secret-one");
-    const two = await sign(cache, "minioadmin", "secret-two");
+    const one = await sign(cache, "AKIDSHARED", "secret-one");
+    const two = await sign(cache, "AKIDSHARED", "secret-two");
 
     expect(importKey).not.toHaveBeenCalled();
     expect(signatureOf(one)).toBe(expected("secret-one", "caches"));
