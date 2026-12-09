@@ -182,8 +182,9 @@ export interface S3ClientConfig {
   /** Endpoint of the store, such as `"https://s3.us-east-1.amazonaws.com"`. */
   endpoint: string;
   /**
-   * Region requests are signed for. S3-compatible stores accept `"auto"`,
-   * AWS needs the bucket's region.
+   * Region requests are signed for: the one your store documents. AWS needs
+   * the bucket's region. Some stores accept `"auto"`, others refuse any region
+   * but their own.
    *
    * @default "auto"
    */
